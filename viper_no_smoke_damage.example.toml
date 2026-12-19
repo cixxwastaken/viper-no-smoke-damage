@@ -1,0 +1,17 @@
+# Copy to <game>/mods/viper_no_smoke_damage.toml (all optional; these are the defaults).
+[keys]
+toggle = "none"
+list_smokables = "none"
+
+[mod]
+enabled = true
+# How long after a smokable leaves the inventory health is protected (ms).
+window_ms = 20000
+# How far back to look for the health to restore, so damage at the start of the animation counts (ms).
+lookback_ms = 4000
+# One drop bigger than this is real damage (gunshot, fall) and is not undone.
+max_smoke_drop = 40
+# Item hashes to treat as smokables even if their name doesn't match (comma separated, 0x hex or decimal).
+extra_items = ""
+# Extra words to look for in item names, e.g. for a non-English game language.
+extra_keywords = ""

@@ -1,0 +1,7 @@
+# What the VIper marketplace needs to know about this mod. The version is the one in Cargo.toml.
+id = "no-smoke-damage"
+dll = "viper_no_smoke_damage.dll"
+name = "No Smoke Damage"
+description = "Smoking cigarettes, cigars, weed/joints/blunts or a vape no longer lowers your health or max health. Smokables are found by their in-game names (weapons like smoke grenades are ignored); when one is used, small health drops for the next 20 s are undone while big hits (gunshots, falls) still count. Unbound actions: toggle on/off, list detected smokables. Tunable in settings: window_ms, lookback_ms, max_smoke_drop, extra_items, extra_keywords."
+license = "GPL-3.0-or-later"
+abi = 2

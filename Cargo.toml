@@ -1,0 +1,27 @@
+[package]
+name = "viper-no-smoke-damage"
+description = "No Smoke Damage: smoking cigarettes, cigars, weed or a vape no longer costs the player health."
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace]
+
+[lib]
+name = "viper_no_smoke_damage"
+crate-type = ["cdylib"]
+
+[dependencies]
+viper = { git = "https://gitlab.com/viper-mods-group/viper.git", rev = "ccc29904d46075e29bb124cf489ebd71b4f67c0e" }
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1
+debug = false
+strip = true
