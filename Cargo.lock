@@ -23,7 +23,7 @@ source = "git+https://gitlab.com/viper-mods-group/viper.git?rev=ccc29904d46075e2
 
 [[package]]
 name = "viper-no-smoke-damage"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "viper",
 ]

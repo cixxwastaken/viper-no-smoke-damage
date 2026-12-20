@@ -236,11 +236,15 @@ fn tick(g: &Game<'_>, st: &mut State) -> Result<()> {
 
     // 2. Open (or extend) a protection window.
     if let Some(item) = used {
+        // The last sample before the item went counts however old it is: using an item from the
+        // inventory pauses the mod's timer for a few seconds, longer than the look-back.
         let since = now.saturating_sub(st.cfg.lookback_ms);
+        let last = st.history.back().copied();
         let (keep, keep_max) = st
             .history
             .iter()
             .filter(|s| s.0 >= since)
+            .chain(last.iter())
             .fold((health, max), |(h, m), s| (h.max(s.1), m.max(s.2)));
         let keep = keep.min(keep_max);
         let name = st.names.get(&item).cloned().unwrap_or_default();
@@ -270,10 +274,11 @@ fn tick(g: &Game<'_>, st: &mut State) -> Result<()> {
 
     // 3. Inside a window, put back what smoking took.
     let mut health_now = health;
+    let mut max_now = max;
     if let Some(w) = st.window.as_mut() {
         if now >= w.until {
             viper::log!(
-                "no-smoke-damage: window for {:08X} closed; restored {} health in {} step(s), let {} real damage through",
+                "no-smoke-damage: window for {:08X} closed; restored {} health in {} step(s), let {} real damage through; now {health}/{max}",
                 w.item,
                 w.restored,
                 w.restores,
@@ -281,7 +286,9 @@ fn tick(g: &Game<'_>, st: &mut State) -> Result<()> {
             );
             st.window = None;
         } else {
-            let step = st.last_health.map_or(0, |prev| prev - health);
+            // The drop across the tick that saw the item go is the smoking itself (the timer was
+            // paused while the item was used), never real damage.
+            let step = if used.is_some() { 0 } else { st.last_health.map_or(0, |prev| prev - health) };
             if step > st.cfg.max_smoke_drop {
                 // A big hit: real damage, keep it.
                 w.real_damage += step;
@@ -291,6 +298,7 @@ fn tick(g: &Game<'_>, st: &mut State) -> Result<()> {
             if max < w.keep_max {
                 let got = me.set_max_health(w.keep_max)?;
                 viper::log!("no-smoke-damage: max health {max} -> {got}");
+                max_now = got;
             }
             if health > w.keep {
                 // Healed meanwhile (or the restore landed): keep the higher value.
@@ -305,7 +313,7 @@ fn tick(g: &Game<'_>, st: &mut State) -> Result<()> {
     }
 
     st.last_health = Some(health_now);
-    st.history.push_back((now, health_now, max));
+    st.history.push_back((now, health_now, max_now));
     let horizon = now.saturating_sub(st.cfg.lookback_ms.max(TICK_MS * 2));
     while st.history.front().is_some_and(|s| s.0 < horizon) {
         st.history.pop_front();
