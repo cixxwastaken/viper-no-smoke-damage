@@ -6,13 +6,16 @@
 //! 1. It finds smokables in the player's inventory by the name the game shows for each item
 //!    (cigarette, cigar, weed, joint, blunt, vape, ...; weapons such as smoke grenades are skipped).
 //!    `[mod] extra_items` adds item hashes and `[mod] extra_keywords` adds name words.
-//! 2. When one of them leaves the inventory (the player used it), a protection window opens
-//!    (`window_ms`, default 20 s). The health to keep is the highest health seen in the last
-//!    `lookback_ms` (default 4 s) before the item went, so damage applied at the start of the
-//!    animation is undone too.
-//! 3. During the window, health that drops below that level is put back, and max health is kept.
-//!    A single drop larger than `max_smoke_drop` (default 40) counts as real damage (a gunshot, a
-//!    fall) and is not undone; the kept level moves down by that much instead.
+//! 2. When one of them leaves the inventory (the player used it), a protection window opens. The
+//!    health to keep is the highest health seen in the last `lookback_ms` (default 4 s) before the
+//!    item went, so damage applied at the start of the animation is undone too.
+//! 3. The window lasts only as long as the smoke drain: it waits up to `start_ms` (default 10 s)
+//!    for the first drop, then stays open while drops keep coming and closes `idle_ms` (default
+//!    6 s) after the last one, so a long cigar is covered to the end and nothing is protected once
+//!    the drain stops. `max_window_ms` (default 90 s) caps it.
+//! 4. During the window, health that drops below the kept level is put back, and max health is
+//!    kept. A single drop larger than `max_smoke_drop` (default 40) counts as real damage (a
+//!    gunshot, a fall) and is not undone; the kept level moves down by that much instead.
 //!
 //! Every window logs what it saw and restored to `mods/viper-no-smoke-damage.log`, so the
 //! thresholds can be tuned to what the game really does.
@@ -46,7 +49,9 @@ const TICK_MS: u64 = 150;
 /// every tick).
 const RESCAN_MS: u64 = 2_000;
 
-const DEFAULT_WINDOW_MS: u64 = 20_000;
+const DEFAULT_START_MS: u64 = 10_000;
+const DEFAULT_IDLE_MS: u64 = 6_000;
+const DEFAULT_MAX_WINDOW_MS: u64 = 90_000;
 const DEFAULT_LOOKBACK_MS: u64 = 4_000;
 const DEFAULT_MAX_SMOKE_DROP: i32 = 40;
 
@@ -58,7 +63,9 @@ const KEYWORDS: &[&str] = &[
 
 struct Config {
     enabled: bool,
-    window_ms: u64,
+    start_ms: u64,
+    idle_ms: u64,
+    max_window_ms: u64,
     lookback_ms: u64,
     max_smoke_drop: i32,
     extra_items: Vec<u32>,
@@ -83,7 +90,12 @@ impl Config {
             .unwrap_or_default();
         Self {
             enabled: s.get_bool("enabled").unwrap_or(true),
-            window_ms: s.get_u64("window_ms").unwrap_or(DEFAULT_WINDOW_MS).clamp(1_000, 120_000),
+            start_ms: s.get_u64("start_ms").unwrap_or(DEFAULT_START_MS).clamp(1_000, 60_000),
+            idle_ms: s.get_u64("idle_ms").unwrap_or(DEFAULT_IDLE_MS).clamp(500, 60_000),
+            max_window_ms: s
+                .get_u64("max_window_ms")
+                .unwrap_or(DEFAULT_MAX_WINDOW_MS)
+                .clamp(5_000, 600_000),
             lookback_ms: s.get_u64("lookback_ms").unwrap_or(DEFAULT_LOOKBACK_MS).min(30_000),
             max_smoke_drop: s
                 .get_i64("max_smoke_drop")
@@ -103,9 +115,16 @@ fn parse_hash(t: &str) -> Option<u32> {
     }
 }
 
-/// A protection window opened by a smokable leaving the inventory.
+/// A protection window opened by a smokable leaving the inventory. It stays open while the smoke
+/// drain goes on.
 struct Window {
-    until: u64,
+    opened: u64,
+    /// Before this the window waits for the drain to start.
+    grace_until: u64,
+    /// Last time a drop was put back (0: none yet).
+    last_drain: u64,
+    /// Hard limit.
+    cap_until: u64,
     /// Health to keep.
     keep: i32,
     /// Max health to keep.
@@ -128,6 +147,13 @@ struct State {
     history: VecDeque<(u64, i32, i32)>,
     last_health: Option<i32>,
     window: Option<Window>,
+}
+
+impl Window {
+    fn done(&self, now: u64, idle_ms: u64) -> bool {
+        now >= self.cap_until
+            || (now >= self.grace_until && (self.last_drain == 0 || now >= self.last_drain + idle_ms))
+    }
 }
 
 impl State {
@@ -250,13 +276,17 @@ fn tick(g: &Game<'_>, st: &mut State) -> Result<()> {
         let name = st.names.get(&item).cloned().unwrap_or_default();
         match st.window.as_mut() {
             Some(w) => {
-                w.until = now + st.cfg.window_ms;
+                w.grace_until = now + st.cfg.start_ms;
+                w.cap_until = now + st.cfg.max_window_ms;
                 w.keep = w.keep.max(keep);
                 w.keep_max = w.keep_max.max(keep_max);
             }
             None => {
                 st.window = Some(Window {
-                    until: now + st.cfg.window_ms,
+                    opened: now,
+                    grace_until: now + st.cfg.start_ms,
+                    last_drain: 0,
+                    cap_until: now + st.cfg.max_window_ms,
                     keep,
                     keep_max,
                     restored: 0,
@@ -267,8 +297,7 @@ fn tick(g: &Game<'_>, st: &mut State) -> Result<()> {
             }
         }
         viper::log!(
-            "no-smoke-damage: used {item:08X} ({name}); health {health}/{max}, keeping {keep}/{keep_max} for {} ms",
-            st.cfg.window_ms
+            "no-smoke-damage: used {item:08X} ({name}); health {health}/{max}, keeping {keep}/{keep_max} while it drains"
         );
     }
 
@@ -276,10 +305,12 @@ fn tick(g: &Game<'_>, st: &mut State) -> Result<()> {
     let mut health_now = health;
     let mut max_now = max;
     if let Some(w) = st.window.as_mut() {
-        if now >= w.until {
+        if w.done(now, st.cfg.idle_ms) {
             viper::log!(
-                "no-smoke-damage: window for {:08X} closed; restored {} health in {} step(s), let {} real damage through; now {health}/{max}",
+                "no-smoke-damage: window for {:08X} closed after {} ms{}; restored {} health in {} step(s), let {} real damage through; now {health}/{max}",
                 w.item,
+                now - w.opened,
+                if now >= w.cap_until { " (max_window_ms reached)" } else { "" },
                 w.restored,
                 w.restores,
                 w.real_damage
@@ -296,6 +327,7 @@ fn tick(g: &Game<'_>, st: &mut State) -> Result<()> {
                 viper::log!("no-smoke-damage: {step} damage at once, treated as real damage");
             }
             if max < w.keep_max {
+                w.last_drain = now;
                 let got = me.set_max_health(w.keep_max)?;
                 viper::log!("no-smoke-damage: max health {max} -> {got}");
                 max_now = got;
@@ -307,6 +339,7 @@ fn tick(g: &Game<'_>, st: &mut State) -> Result<()> {
                 me.set_health(w.keep)?;
                 w.restored += w.keep - health;
                 w.restores += 1;
+                w.last_drain = now;
                 health_now = w.keep;
             }
         }
@@ -328,9 +361,11 @@ fn register(m: &mut Mod) {
     m.on_start(move |g| {
         let cfg = Config::load(g);
         viper::log!(
-            "no-smoke-damage: start (enabled={}, window_ms={}, lookback_ms={}, max_smoke_drop={}, extra_items={}, extra_keywords={})",
+            "no-smoke-damage: start (enabled={}, start_ms={}, idle_ms={}, max_window_ms={}, lookback_ms={}, max_smoke_drop={}, extra_items={}, extra_keywords={})",
             cfg.enabled,
-            cfg.window_ms,
+            cfg.start_ms,
+            cfg.idle_ms,
+            cfg.max_window_ms,
             cfg.lookback_ms,
             cfg.max_smoke_drop,
             cfg.extra_items.len(),

@@ -5,8 +5,13 @@ list_smokables = "none"
 
 [mod]
 enabled = true
-# How long after a smokable leaves the inventory health is protected (ms).
-window_ms = 20000
+# Protection follows the smoke drain: how long to wait for the first drop after a smokable leaves
+# the inventory (ms),
+start_ms = 10000
+# how long without a drop before protection stops (ms),
+idle_ms = 6000
+# and the longest it can last in total (ms).
+max_window_ms = 90000
 # How far back to look for the health to restore, so damage at the start of the animation counts (ms).
 lookback_ms = 4000
 # One drop bigger than this is real damage (gunshot, fall) and is not undone.

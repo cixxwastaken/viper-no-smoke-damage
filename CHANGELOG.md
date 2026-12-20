@@ -1,3 +1,10 @@
+## v0.1.2
+
+- Protection now lasts exactly as long as the smoke drain instead of a fixed 20 s: it stays open
+  while health keeps ticking down and closes 6 s after the last drop. Cigars, which drain for
+  longer than 20 s, no longer cost health at the end. `window_ms` is replaced by `start_ms`,
+  `idle_ms` and `max_window_ms`.
+
 ## v0.1.1
 
 - Joints (and anything else used from the inventory) are now covered: the health and max health

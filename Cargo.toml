@@ -1,7 +1,7 @@
 [package]
 name = "viper-no-smoke-damage"
 description = "No Smoke Damage: smoking cigarettes, cigars, weed or a vape no longer costs the player health."
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 license = "GPL-3.0-or-later"
 publish = false

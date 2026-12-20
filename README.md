@@ -7,9 +7,12 @@ VIper has no API that says why health dropped, and the smokable item hashes aren
 yet, so the mod works from what it can see:
 
 1. It finds smokables in the inventory by their in-game name (weapons are skipped).
-2. When one leaves the inventory, it opens a 20 s window. It keeps the highest health from the
-   4 s before that moment.
-3. In the window it puts back any drop below that level and keeps max health. A single drop
+2. When one leaves the inventory, it opens a protection window. It keeps the highest health from
+   the 4 s before that moment.
+3. The window follows the drain: it waits up to 10 s for the first drop, stays open while drops
+   keep coming, and closes 6 s after the last one (90 s at most). A long cigar is covered to the
+   end, and nothing is protected once smoking stops hurting.
+4. In the window it puts back any drop below that level and keeps max health. A single drop
    bigger than `max_smoke_drop` counts as real damage and isn't undone.
 
 Each window logs what it saw to `mods/viper-no-smoke-damage.log`. Use that to tune the settings
