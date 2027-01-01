@@ -1,4 +1,4 @@
-## v0.1.3
+## v0.9.2
 
 - Fixed: switching between Jason and Lucia could give the new character the previous one's health
   (and max health). The other character carrying fewer smokables looked like one being smoked. The
