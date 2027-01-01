@@ -1,3 +1,9 @@
+## v0.1.3
+
+- Fixed: switching between Jason and Lucia could give the new character the previous one's health
+  (and max health). The other character carrying fewer smokables looked like one being smoked. The
+  mod now starts over whenever the player becomes another ped, including after a respawn.
+
 ## v0.1.2
 
 - Protection now lasts exactly as long as the smoke drain instead of a fixed 20 s: it stays open

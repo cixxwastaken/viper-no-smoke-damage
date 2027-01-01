@@ -16,6 +16,10 @@
 //! 4. During the window, health that drops below the kept level is put back, and max health is
 //!    kept. A single drop larger than `max_smoke_drop` (default 40) counts as real damage (a
 //!    gunshot, a fall) and is not undone; the kept level moves down by that much instead.
+//! 5. Jason and Lucia each have their own inventory and health. When the player becomes another
+//!    ped (a character switch, a respawn), everything remembered is dropped, and item counts are
+//!    only learned, not acted on, for `SETTLE_MS`. Otherwise the other character carrying fewer
+//!    smokables would look like one being used, and they would get the first one's health.
 //!
 //! Every window logs what it saw and restored to `mods/viper-no-smoke-damage.log`, so the
 //! thresholds can be tuned to what the game really does.
@@ -48,6 +52,9 @@ const TICK_MS: u64 = 150;
 /// How often the whole inventory is rescanned for new smokables (counts of known ones are read
 /// every tick).
 const RESCAN_MS: u64 = 2_000;
+/// How long after the player becomes another ped a drop in an item count is ignored. Seen in a
+/// log: a second drop 5 s after a switch.
+const SETTLE_MS: u64 = 8_000;
 
 const DEFAULT_START_MS: u64 = 10_000;
 const DEFAULT_IDLE_MS: u64 = 6_000;
@@ -135,8 +142,15 @@ struct Window {
     item: u32,
 }
 
+/// Which ped the player is: address, pool slot and model hash.
+type PedId = (usize, u32, u64);
+
 struct State {
     cfg: Config,
+    /// The ped everything below was read from.
+    ped: Option<PedId>,
+    /// Until then, item counts are only learned.
+    settle_until: u64,
     /// Item hash -> whether it is a smokable (cache of name checks).
     classified: BTreeMap<u32, bool>,
     /// Smokables the player carries (or carried) -> last count seen.
@@ -160,6 +174,8 @@ impl State {
     fn new(cfg: Config) -> Self {
         Self {
             cfg,
+            ped: None,
+            settle_until: 0,
             classified: BTreeMap::new(),
             counts: BTreeMap::new(),
             names: BTreeMap::new(),
@@ -198,7 +214,13 @@ impl State {
         yes
     }
 
+    /// Forgets everything about the current ped. The next tick starts over, settling first.
     fn reset(&mut self) {
+        self.ped = None;
+        self.last_rescan = 0;
+        for n in self.counts.values_mut() {
+            *n = u32::MAX;
+        }
         self.history.clear();
         self.last_health = None;
         self.window = None;
@@ -236,6 +258,18 @@ fn tick(g: &Game<'_>, st: &mut State) -> Result<()> {
         return Ok(());
     }
     let now = g.now_ms();
+    let id: PedId = (me.entity().address(), me.entity().slot(), me.model()?.hash());
+    if st.ped != Some(id) {
+        if st.ped.is_some() {
+            viper::log!(
+                "no-smoke-damage: the player is another ped now{}; starting over",
+                if st.window.is_some() { " (protection dropped)" } else { "" }
+            );
+        }
+        st.reset();
+        st.ped = Some(id);
+        st.settle_until = now + SETTLE_MS;
+    }
     let health = me.health()?;
     let max = me.max_health()?;
 
@@ -255,7 +289,7 @@ fn tick(g: &Game<'_>, st: &mut State) -> Result<()> {
     for h in hashes {
         let Ok(n) = me.item_count(Item::from_hash(h)) else { continue };
         let before = st.counts.insert(h, n).unwrap_or(u32::MAX);
-        if before != u32::MAX && n < before {
+        if before != u32::MAX && n < before && now >= st.settle_until {
             used = Some(h);
         }
     }
